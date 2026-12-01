@@ -56,6 +56,8 @@
 // ================= PENGATURAN SERVO (derajat) =================
 #define SUDUT_TUTUP 0
 #define SUDUT_BUKA  60
+#define SUDUT_BUKA_A 70
+#define SUDUT_SODOK 70 // iki locok
 
 // ================= PENGATURAN WAKTU (ms) - SESUAIKAN DENGAN ALAT =================
 #define WAKTU_SODOK           1000   // Lama servo 1 menyodok buah ke konveyor
@@ -495,14 +497,14 @@ void mulaiSodok(char grade) {
   lcd.print("Action: Sodok   ");
 
   if (grade == 'A') {
-    servoMatang.write(SUDUT_BUKA);
+    servoMatang.write(SUDUT_BUKA_A);
     dbg("SERVO 3 grade A bergerak bersama pusher");
   } else if (grade == 'B') {
     servoSetengah.write(SUDUT_BUKA);
     dbg("SERVO 2 grade B bergerak bersama pusher");
   }
   dbg("SERVO 1 menyodok buah ke konveyor");
-  servoPusher.write(SUDUT_BUKA);
+  servoPusher.write(SUDUT_SODOK);
   tMulai = millis();
   status = MENYODOK;
 }
@@ -566,7 +568,8 @@ void ujiServoMulai(Servo* sv, const char* nama) {
   char buf[40];
   snprintf(buf, sizeof(buf), "TEST %s buka", nama);
   dbg(buf);
-  sv->write(SUDUT_BUKA);
+  sv->write(sv == &servoPusher ? SUDUT_SODOK :
+            (sv == &servoMatang ? SUDUT_BUKA_A : SUDUT_BUKA));
   servoUji = sv;
   tServoUji = millis();
   lcd.clear();

@@ -30,7 +30,7 @@ tersentuh.
 
 ```powershell
 $env:TOMATO_MODELS_DIR = "models\api_v2"
-$env:TOMATO_GRADE_USES_DEFECT = "1"      # cacat ikut grade (untuk uji; tanpa ini hanya dicatat)
+# Grade memakai cacat saat dinilai secara default; setel ke 0 hanya bila perlu mematikannya.
 $env:TOMATO_DEFECT_THRESHOLD = "0.5"     # DIBEKUKAN sebelum uji; jangan diubah di tengah uji
 python -m uvicorn ml.api:app --port 9000
 ```
@@ -90,7 +90,5 @@ ingin diubah, uji ambang baru pada foto webcam yang baru.
 
 ## 6. Batas patch ini
 
-- **Controller produksi (`controller/main.py`) belum mengirim frame mentah**, jadi di jalur mesin
-  sebenarnya model cacat v2 tetap "tidak dinilai" dan grade mengikuti kematangan, sama seperti
-  sebelumnya. Itu disengaja: dihubungkan setelah uji webcam ini lulus.
+- Controller produksi dan fitur uji webcam dashboard mengirim frame mentah untuk model cacat crop.
 - Model kematangan tetap menerima gambar PCV seperti biasa; jalurnya tidak diubah.

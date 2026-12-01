@@ -24,21 +24,24 @@ export default function LastTomato({ tomato }) {
             <div className="last-head">
               <GradeChip grade={tomato.grade} big />
               <div>
-                <strong>Tomat #{tomato.firmware_id ?? tomato.id}</strong>
+                <strong>{tomato.firmware_id == null ? "Tomat uji" : "Tomat"} #{tomato.firmware_id ?? tomato.id}</strong>
                 <div className="muted">{GRADE_NOTE[tomato.grade]} · {clock(tomato.waktu)}</div>
+                {tomato.defect_class === "tidak_dinilai" &&
+                  <div className="muted small">Grade mengikuti kematangan; cacat tidak dinilai.</div>}
               </div>
             </div>
             <dl className="kv">
               <dt>Kematangan</dt>
               <dd>{tomato.ripeness_class ? `${tomato.ripeness_class} (${pct(tomato.ripeness_confidence)})` : "-"}</dd>
               <dt>Cacat</dt>
-              <dd>{tomato.defect_class ? `${tomato.defect_class} (${pct(tomato.defect_confidence)})` : "-"}</dd>
+              <dd>{tomato.defect_class === "tidak_dinilai" ? "cacat tidak dinilai" :
+                tomato.defect_class ? `${tomato.defect_class} (${pct(tomato.defect_confidence)})` : "-"}</dd>
               <dt>Model</dt>
               <dd>{tomato.architecture ?? "-"}</dd>
               <dt>Latensi</dt>
               <dd>{ms(tomato.latency_ms)}</dd>
               <dt>Serial</dt>
-              <dd>{tomato.serial_status ?? "menunggu"}</dd>
+              <dd>{tomato.firmware_id == null ? "tidak digunakan (uji webcam)" : tomato.serial_status ?? "menunggu"}</dd>
             </dl>
           </div>
         </div>

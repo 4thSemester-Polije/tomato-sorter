@@ -92,6 +92,21 @@ def test_ml_api_result_forwarded_with_ripeness_and_defect(tmp_path):
     assert t["ripeness"]["class"] == "setengah" and t["defect"]["confidence"] == 0.9 and t["architecture"] == "resnext101"
 
 
+def test_crop_defect_predictor_receives_raw_frame(tmp_path):
+    seen = {}
+
+    def image_predict(jpeg, frame_jpeg=None):
+        seen.update(enhanced=jpeg, raw=frame_jpeg)
+        return ML_RESULT
+
+    image_predict.accepts_frame = True
+    ctl, _, _ = make(tmp_path, ["DETECT,6"], image_predict=image_predict)
+
+    ctl.step()
+
+    assert seen["enhanced"] and seen["raw"] and seen["enhanced"] != seen["raw"]
+
+
 def test_ml_api_failure_sends_nothing_and_logs_error(tmp_path):
     def down(jpeg):
         raise ConnectionRefusedError("mati")

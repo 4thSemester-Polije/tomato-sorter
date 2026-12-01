@@ -129,7 +129,7 @@ class Controller:
 
         pcv = extract_pcv_features(frame)
         self._set_state("GRADING", id_tomat)
-        result = self._classify(id_tomat, pcv["img_enhanced_bgr"], features)
+        result = self._classify(id_tomat, pcv["img_enhanced_bgr"], features, frame)
         if result is None:
             return
         grade, payload = result
@@ -140,12 +140,15 @@ class Controller:
         self.client.tomato(payload)
         print(f"[#{id_tomat}] GRADE {grade} (merah {features['pct_red']:.0f}%, gelap {features['pct_dark']:.1f}%)")
 
-    def _classify(self, id_tomat, frame, features):
+    def _classify(self, id_tomat, frame, features, raw_frame=None):
         """Hasil: (grade, payload untuk dashboard) atau None bila gagal (GRADE tidak dikirim, firmware timeout)."""
         if self.image_predict_fn is not None:
             jpeg = encode_jpeg(frame)
             try:
-                r = self.image_predict_fn(jpeg)
+                if getattr(self.image_predict_fn, "accepts_frame", False) and raw_frame is not None:
+                    r = self.image_predict_fn(jpeg, frame_jpeg=encode_jpeg(raw_frame))
+                else:
+                    r = self.image_predict_fn(jpeg)
             except (OSError, ValueError) as e:
                 print(f"[#{id_tomat}] API model gagal: {e}", file=sys.stderr)
                 self.client.event("ERROR", "controller", f"Tomat #{id_tomat}: API model gagal ({e.__class__.__name__})")

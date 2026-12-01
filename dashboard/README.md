@@ -1,6 +1,6 @@
 # dashboard/
 
-Dashboard web: status alat, kamera langsung, hasil grade, log, riwayat, dan chatbot read-only.
+Dashboard web: status alat, kamera langsung, hasil grade, log, riwayat, uji webcam tanpa hardware, dan chatbot read-only.
 
 | Bagian | Pilihan |
 |---|---|
@@ -13,14 +13,17 @@ Dashboard web: status alat, kamera langsung, hasil grade, log, riwayat, dan chat
 
 ## Prinsip arsitektur
 
-Kamera hanya bisa dibuka satu proses, jadi **controller** yang memegang webcam dan serial, lalu MENGIRIM
-semuanya ke dashboard lewat HTTP (`controller/dashboard_client.py`). Dashboard tidak membuka webcam maupun serial.
+Pada mode sortir, **controller** yang memegang webcam dan serial, lalu MENGIRIM semuanya ke dashboard lewat HTTP
+(`controller/dashboard_client.py`). Mode **Uji tanpa serial** memakai webcam browser, lalu mengirim satu frame ke
+dashboard untuk vision dan kedua model; mode ini tidak membuka serial maupun menggerakkan hardware.
 
 ```
 webcam ─┐                     ┌─ POST /api/ingest/frame ───────► /stream (MJPEG) ─┐
 serial ─┼─► controller ───────┼─ POST /api/ingest/firmware|status|events ─► DB ───┼─► browser (React)
 ml/api ─┘   (python -m        └─ POST /api/ingest/tomatoes ────► DB + /ws ────────┘
             controller.main)
+
+webcam browser ─► POST /api/test/webcam ─► vision + ml/api (kematangan & cacat) ─► DB + /ws
 ```
 
 Bila dashboard mati, controller tetap memilah tomat (pengiriman tidak pernah memblokir loop serial; data yang
@@ -33,8 +36,16 @@ pip install -r requirements.txt
 cd dashboard/frontend && npm install && npm run build && cd ../..    # sekali, atau setiap UI berubah
 python -m dashboard                    # terminal 1 -> http://127.0.0.1:8000
 python -m controller.main              # terminal 2
-uvicorn ml.api:app --port 9000         # opsional, lalu isi ml.api_url di config.yaml
+uvicorn ml.api:app --port 9000         # diperlukan untuk sortir berbasis model dan Uji tanpa serial
 ```
+
+Pada dashboard, pilih **Uji tanpa serial**, aktifkan webcam, lalu tekan **Ambil & nilai tomat**. Pastikan
+`ml.api_url` di `config.yaml` menunjuk ke API model yang aktif dan browser mengizinkan akses kamera (localhost
+atau HTTPS). Hasil uji tersimpan di riwayat/dashboard, tetapi tidak mengirim grade ke firmware.
+
+Secara default, grade memakai prediksi cacat bila crop berhasil dinilai. Jika crop gagal, dashboard menampilkan
+**cacat tidak dinilai** dan grade mengikuti kematangan saja. `TOMATO_GRADE_USES_DEFECT=0` menonaktifkan kontribusi
+cacat; model cacat tetap berjalan.
 
 Mode pengembangan UI: jalankan `python -m dashboard`, lalu `npm run dev` di `dashboard/frontend`
 (proxy ke port 8000, hot reload).
@@ -75,6 +86,7 @@ Butuh `X-API-Key` (atau loopback, lihat di atas). Skema lengkap: `/docs` atau `d
 | `POST /api/ingest/events` | siapa pun | `{"level":"INFO\|WARN\|ERROR","source":"controller\|firmware\|api","message":"..."}` |
 | `POST /api/ingest/status` | controller | Heartbeat: `state`, `firmware_id`, `message`, `serial_ok`, `camera_ok` |
 | `POST /api/ingest/frame` | controller | Body = JPEG mentah (maks `dashboard.max_frame_bytes`) |
+| `POST /api/test/webcam` | browser dashboard | Satu JPEG untuk pipeline vision + kedua model; menyimpan hasil tanpa `firmware_id` atau serial |
 
 Contoh dari model (mis. skrip lain atau ESP32 dengan Wi-Fi):
 

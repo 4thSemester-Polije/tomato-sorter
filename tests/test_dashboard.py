@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -172,6 +173,73 @@ def test_frame_size_limit(tmp_path):
     cfg["dashboard"].update(database=str(tmp_path / "t.db"), max_frame_bytes=100)
     with TestClient(create_app(cfg, root=tmp_path)) as c:
         assert c.post("/api/ingest/frame", content=JPEG + b"0" * 200, headers=KEY).status_code == 413
+
+
+def test_webcam_test_runs_pipeline_and_stores_a_tomato_without_firmware(tmp_path, monkeypatch):
+    from PIL import Image
+    import io
+    import tools.camera_predict
+
+    image = io.BytesIO()
+    Image.new("RGB", (20, 20), (200, 30, 20)).save(image, format="JPEG")
+    prediction = {
+        **PRED,
+        "grade_basis": "ripeness+defect",
+        "defect": {"class": "reject", "level": 3, "confidence": 0.9},
+    }
+    seen = {}
+
+    def fake_analyze(frame, background, mm_per_pixel, predict):
+        seen.update(frame=frame.shape, background=background, mm_per_pixel=mm_per_pixel,
+                    predictor_accepts_frame=getattr(predict, "accepts_frame", False))
+        return {"valid": True, "result": prediction, "latency_ms": 34.5}
+
+    monkeypatch.setattr(tools.camera_predict, "analyze", fake_analyze)
+    with TestClient(make_app(tmp_path)) as c:
+        response = c.post(
+            "/api/test/webcam",
+            files={"file": ("webcam.jpg", image.getvalue(), "image/jpeg")},
+        )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["tomato"]["firmware_id"] is None
+        assert body["tomato"]["serial_status"] is None
+        assert body["tomato"]["grade"] == "A"
+        assert body["prediction"]["grade_basis"] == "ripeness+defect"
+        assert Path(tmp_path / body["tomato"]["image_path"]).is_file()
+        assert c.get("/api/overview").json()["stats"]["total"] == 1
+    assert seen["frame"] == (20, 20, 3) and seen["predictor_accepts_frame"] is True
+
+
+def test_webcam_test_keeps_grade_from_ripeness_when_defect_crop_failed(tmp_path, monkeypatch):
+    from PIL import Image
+    import io
+    import tools.camera_predict
+
+    image = io.BytesIO()
+    Image.new("RGB", (20, 20), (200, 30, 20)).save(image, format="JPEG")
+    prediction = {
+        **PRED,
+        "grade": "A",
+        "grade_basis": "ripeness",
+        "defect": {"class": "tidak_dinilai", "level": None, "confidence": 0, "reason": "crop_gagal"},
+    }
+    monkeypatch.setattr(
+        tools.camera_predict,
+        "analyze",
+        lambda *args: {"valid": True, "result": prediction, "latency_ms": 12},
+    )
+    with TestClient(make_app(tmp_path)) as c:
+        response = c.post(
+            "/api/test/webcam",
+            files={"file": ("webcam.jpg", image.getvalue(), "image/jpeg")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["tomato"]["defect_class"] == "tidak_dinilai"
+    assert response.json()["prediction"]["defect"]["reason"] == "crop_gagal"
+    assert response.json()["tomato"]["grade"] == "A"
 
 
 def test_hub_frames_yields_newest(tmp_path):

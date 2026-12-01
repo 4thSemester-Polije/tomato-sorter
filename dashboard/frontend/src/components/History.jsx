@@ -48,14 +48,15 @@ export default function History({ pageSize, refreshKey, statusKey }) {
             {data.rows.length === 0 && <tr><td colSpan="8" className="muted">Belum ada data.</td></tr>}
             {data.rows.map((t) => (
               <tr key={t.id}>
-                <td>{t.firmware_id ?? t.id}</td>
+                <td>{t.firmware_id == null ? `Uji #${t.id}` : t.firmware_id}</td>
                 <td>{dateTime(t.waktu)}</td>
                 <td><GradeChip grade={t.grade} /></td>
                 <td>{t.ripeness_class ? `${t.ripeness_class} ${pct(t.ripeness_confidence)}` : "-"}</td>
-                <td>{t.defect_class ? `${t.defect_class} ${pct(t.defect_confidence)}` : "-"}</td>
+                <td>{t.defect_class === "tidak_dinilai" ? "cacat tidak dinilai" :
+                  t.defect_class ? `${t.defect_class} ${pct(t.defect_confidence)}` : "-"}</td>
                 <td>{t.architecture ?? "-"}</td>
                 <td>{ms(t.latency_ms)}</td>
-                <td>{t.serial_status ?? "menunggu"}</td>
+                <td>{t.firmware_id == null ? "tidak digunakan" : t.serial_status ?? "menunggu"}</td>
               </tr>
             ))}
           </tbody>

@@ -60,8 +60,9 @@ Separate heads keep ripeness and defect labels distinct and make the rubric
 combination explicit. ResNeXt-101 is larger and slower than ResNeXt-50, so the
 choice is not presented as an accuracy win until measured on identical splits.
 
-The final grade uses the project rubric: the worse of the two predicted levels
-determines A/B/C. Input images are resized to 224x224. Training uses a frozen
+The final grade uses the project rubric: when defect is assessed, the worse
+predicted level determines A/B/C; if its crop fails, grade uses ripeness only.
+Input images are resized to 224x224. Training uses a frozen
 backbone followed by fine-tuning of its last layers, data augmentation,
 validation-based early stopping, and the ImageNet ResNeXt preprocessing.
 The Keras implementation and ImageNet weights are provided by
@@ -208,18 +209,15 @@ Example response:
 
 ### Grade basis (`TOMATO_GRADE_USES_DEFECT`)
 
-By default the grade comes from the ripeness head only (`"grade_basis": "ripeness"`). The defect head
-was trained on the Kaggle `Healthy`/`Reject` set, whose `Reject` label does not match `docs/RUBRIK.md`;
-on the 108 Primer photos it flagged about half of the normal tomatoes as `reject`, which made almost
-every tomato grade C. While the head is not counted, `POST /predict` reports
-`"defect": {"class": "tidak_dinilai", "confidence": 0.0}` and keeps the raw CNN output under
-`defect_raw` for debugging. `ml.predict_image` and the evaluation tools still see the raw defect output.
-
-Set `TOMATO_GRADE_USES_DEFECT=1` before starting the API to count the defect head again
-(`"grade_basis": "ripeness+defect"`, worst level wins as in the rubric):
+By default (`TOMATO_GRADE_USES_DEFECT=1`), a successfully assessed defect prediction contributes to
+the final grade (`"grade_basis": "ripeness+defect"`); the worse level wins as in the rubric. Crop-trained
+defect models require the original, unprocessed frame. The serial controller and the dashboard webcam
+test both send that frame alongside the PCV image used by the ripeness model. If the crop fails, the
+result is explicitly `"defect": {"class": "tidak_dinilai", ...}` and grade falls back to ripeness only.
+Set `TOMATO_GRADE_USES_DEFECT=0` to disable defect contribution:
 
 ```powershell
-$env:TOMATO_GRADE_USES_DEFECT = "1"; python -m uvicorn ml.api:app --port 9000
+$env:TOMATO_GRADE_USES_DEFECT = "0"; python -m uvicorn ml.api:app --port 9000
 ```
 
 The ResNeXt backbone contains Lambda layers from the trusted

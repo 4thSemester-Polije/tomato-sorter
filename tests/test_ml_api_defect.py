@@ -124,12 +124,12 @@ def test_legacy_full_frame_model_keeps_the_old_behaviour(models, tmp_path):
     assert defect_model.calls == [(1, 224, 224, 3)]
 
 
-def test_grade_ignores_defect_by_default(models, tmp_path):
+def test_grade_uses_assessed_defect_by_default(models, tmp_path):
     models(0.95)
 
     result = _predict(_scene(), tmp_path)
 
-    assert result["grade"] == "A" and result["grade_basis"] == "ripeness"
+    assert result["grade"] == "C" and result["grade_basis"] == "ripeness+defect"
 
 
 def test_enabled_defect_makes_a_clear_defect_grade_c(models, tmp_path, monkeypatch):
@@ -141,13 +141,13 @@ def test_enabled_defect_makes_a_clear_defect_grade_c(models, tmp_path, monkeypat
     assert result["grade"] == "C" and result["grade_basis"] == "ripeness+defect"
 
 
-def test_enabled_defect_that_could_not_be_assessed_falls_back_to_ripeness(models, tmp_path, monkeypatch):
+def test_default_defect_that_could_not_be_assessed_falls_back_to_ripeness(models, tmp_path):
     models(0.95)
-    monkeypatch.setenv("TOMATO_GRADE_USES_DEFECT", "1")
 
     result = api.predict_image(_scene(), tmp_path, "resnext101")  # tanpa frame mentah
 
     assert result["grade"] == "A" and result["grade_basis"] == "ripeness"
+    assert result["defect"]["class"] == "tidak_dinilai"
 
 
 def test_public_result_explains_why_the_defect_is_hidden():
@@ -179,8 +179,9 @@ def test_endpoint_uses_the_uploaded_frame_for_the_defect_head(models, monkeypatc
     assert body["defect"]["p_reject"] == pytest.approx(0.9, abs=1e-6)
 
 
-def test_endpoint_hides_the_defect_but_keeps_p_reject_when_not_used_for_grade(models):
+def test_endpoint_hides_the_defect_but_keeps_p_reject_when_not_used_for_grade(models, monkeypatch):
     models(0.9)
+    monkeypatch.setenv("TOMATO_GRADE_USES_DEFECT", "0")
 
     body = _post(TestClient(api.app), with_frame=True)
 
@@ -224,7 +225,7 @@ def test_health_reports_which_defect_model_is_used(monkeypatch, tmp_path):
     head = TestClient(api.app).get("/health").json()["defect_head"]
 
     assert head["trained_input"] == "crop_neutral" and head["threshold"] == 0.4
-    assert head["model_exists"] is True and head["used_for_grade"] is False
+    assert head["model_exists"] is True and head["used_for_grade"] is True
     assert head["data_preparation"] == {"background": "neutral"}
 
 

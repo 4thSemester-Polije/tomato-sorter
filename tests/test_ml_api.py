@@ -174,15 +174,15 @@ def _fake_models(monkeypatch, ripeness, defect):
     )
 
 
-def test_grade_ignores_defect_head_by_default(monkeypatch, tmp_path):
+def test_grade_uses_defect_head_by_default(monkeypatch, tmp_path):
     monkeypatch.delenv("TOMATO_GRADE_USES_DEFECT", raising=False)
     _fake_models(monkeypatch, (0.9, 0.05, 0.05), (0.1, 0.9))
 
     result = api.predict_image(Image.new("RGB", (10, 10)), tmp_path, "resnext101")
 
-    assert result["grade"] == "A"
-    assert result["grade_basis"] == "ripeness"
-    assert result["defect"]["class"] == "reject"  # keluaran CNN tetap utuh untuk alat evaluasi
+    assert result["grade"] == "C"
+    assert result["grade_basis"] == "ripeness+defect"
+    assert result["defect"]["class"] == "reject"
 
 
 def test_grade_uses_defect_head_when_enabled(monkeypatch, tmp_path):
@@ -202,16 +202,15 @@ def test_unripe_tomato_is_still_grade_c_without_defect_head(monkeypatch, tmp_pat
     assert api.predict_image(Image.new("RGB", (10, 10)), tmp_path, "resnext101")["grade"] == "C"
 
 
-def test_predict_endpoint_hides_defect_guess_that_does_not_count(monkeypatch):
+def test_predict_endpoint_returns_defect_that_counts_by_default(monkeypatch):
     monkeypatch.delenv("TOMATO_GRADE_USES_DEFECT", raising=False)
     _fake_models(monkeypatch, (0.1, 0.8, 0.1), (0.1, 0.9))
     client = TestClient(api.app)
 
     body = client.post("/predict", files={"file": ("t.jpg", _image_bytes(), "image/jpeg")}).json()
 
-    assert body["grade"] == "B"
-    assert body["defect"]["class"] == "tidak_dinilai" and body["defect"]["confidence"] == 0.0
-    assert body["defect_raw"]["class"] == "reject"
+    assert body["grade"] == "C"
+    assert body["defect"]["class"] == "reject"
 
 
 def test_predict_endpoint_keeps_defect_when_it_counts(monkeypatch):
@@ -228,8 +227,9 @@ def test_predict_endpoint_keeps_defect_when_it_counts(monkeypatch):
 def test_predict_endpoint_with_apply_pcv_returns_pcv_summary(monkeypatch):
     seen = {}
 
-    def fake_predict(image, models_dir, architecture):
+    def fake_predict(image, models_dir, architecture, **kwargs):
         seen["size"] = image.size
+        seen["defect_source"] = kwargs.get("defect_source")
         return {"model": "ResNeXt101", "architecture": architecture, "grade": "A"}
 
     monkeypatch.setattr(api, "predict_image", fake_predict)
@@ -243,5 +243,6 @@ def test_predict_endpoint_with_apply_pcv_returns_pcv_summary(monkeypatch):
     assert response.status_code == 200
     body = response.json()
     assert seen["size"] == (300, 300)
+    assert seen["defect_source"] is not None
     assert body["grade"] == "A"
     assert "pcv" in body and "persen_merah" in body["pcv"] and "persentase_cacat" in body["pcv"]

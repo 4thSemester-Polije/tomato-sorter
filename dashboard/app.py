@@ -1,20 +1,21 @@
 """Dashboard web Tomato Sorter (FastAPI).
 
-Prinsip: kamera hanya bisa dibuka satu proses, jadi `controller` yang memegang webcam dan MENGIRIM frame
-ke sini (POST /api/ingest/frame). Dashboard menyiarkannya sebagai MJPEG (/stream). Dashboard tidak membuka
-webcam maupun serial. Jalankan:  python -m dashboard
+Mode sortir menerima webcam dan status serial dari controller. Mode uji webcam mengambil frame lewat browser
+dan menjalankan pipeline ML tanpa membuka serial atau hardware sortir. Jalankan: python -m dashboard
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from dashboard import services
 from dashboard.chat import ChatService, ChatUnavailable, RateLimited, RateLimiter, default_client_factory
@@ -42,6 +43,20 @@ def create_app(cfg: dict, root: Path = ROOT, chat_client_factory=default_client_
     stale_after = float(d["stale_after_s"])
     window_min = int(d["throughput_window_min"])
     max_frame = int(d["max_frame_bytes"])
+    ml_cfg = cfg.get("ml") or {}
+    webcam_predict = None
+    if ml_cfg.get("api_url"):
+        from controller.ml_client import make_image_predictor
+
+        webcam_predict = make_image_predictor(
+            ml_cfg["api_url"], ml_cfg.get("architecture"), ml_cfg.get("timeout_s", 10)
+        )
+    background_path = _resolve(root, cfg["paths"]["background_image"])
+    background = None
+    if background_path.is_file():
+        import cv2
+
+        background = cv2.imread(str(background_path))
     hub = Hub()
     device = services.DeviceState()
     chat = ChatService(Session, d["chat"], chat_client_factory)
@@ -141,6 +156,73 @@ def create_app(cfg: dict, root: Path = ROOT, chat_client_factory=default_client_
             raise HTTPException(status_code=415, detail="Body harus JPEG")
         await hub.publish_frame(data)
         return Response(status_code=204)
+
+    @app.post("/api/test/webcam", tags=["camera"], summary="Nilai satu frame webcam tanpa serial atau hardware")
+    async def test_webcam(file: UploadFile = File(...)):
+        if webcam_predict is None:
+            raise HTTPException(status_code=503, detail="ml.api_url belum dikonfigurasi untuk pengujian webcam")
+        content = await file.read(max_frame + 1)
+        if len(content) > max_frame:
+            raise HTTPException(status_code=413, detail="Frame terlalu besar")
+        import cv2
+        import numpy as np
+
+        frame = cv2.imdecode(np.frombuffer(content, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            raise HTTPException(status_code=422, detail="Frame webcam bukan gambar yang valid")
+
+        from tools.camera_predict import analyze
+
+        try:
+            outcome = await run_in_threadpool(
+                analyze,
+                frame,
+                background,
+                cfg["calibration"]["mm_per_pixel"],
+                webcam_predict,
+            )
+        except (OSError, ValueError) as exc:
+            with Session() as s:
+                event = services.add_event(
+                    s, "ERROR", "controller",
+                    f"Uji webcam: pipeline/model gagal ({exc.__class__.__name__})",
+                )
+                s.commit()
+                event_out = EventOut.model_validate(event).model_dump(mode="json")
+            await hub.broadcast({"type": "event", "event": event_out})
+            raise HTTPException(status_code=502, detail="Pipeline vision atau API model tidak tersedia") from exc
+        if not outcome["valid"]:
+            with Session() as s:
+                event = services.add_event(s, "WARN", "controller", "Uji webcam: tidak ada tomat valid di frame")
+                s.commit()
+                event_out = EventOut.model_validate(event).model_dump(mode="json")
+            await hub.broadcast({"type": "event", "event": event_out})
+            raise HTTPException(status_code=422, detail="Tidak ada tomat valid di frame webcam")
+
+        from controller.imaging import write_jpeg_atomic
+
+        image_path = _resolve(root, "data/debug/UJI_" + uuid.uuid4().hex + ".jpg")
+        write_jpeg_atomic(image_path, frame)
+        relative_image = image_path.relative_to(root.resolve()).as_posix()
+        prediction = outcome["result"]
+        tomato_in = TomatoIn.model_validate({
+            **{key: prediction.get(key) for key in ("ripeness", "defect", "architecture")},
+            "grade": prediction["grade"],
+            "latency_ms": outcome["latency_ms"],
+            "image_path": relative_image,
+        })
+        with Session() as s:
+            tomato = services.create_tomato(s, tomato_in)
+            s.commit()
+            tomato_out = TomatoOut.model_validate(tomato).model_dump(mode="json")
+            stats = services.compute_stats(s, window_min)
+        await hub.broadcast({"type": "tomato", "tomato": tomato_out, "stats": stats})
+        with Session() as s:
+            event = services.add_event(s, "INFO", "controller", f"Uji webcam: GRADE {prediction['grade']}")
+            s.commit()
+            event_out = EventOut.model_validate(event).model_dump(mode="json")
+        await hub.broadcast({"type": "event", "event": event_out})
+        return {"tomato": tomato_out, "prediction": prediction}
 
     # ================= BACA (frontend) =================
     @app.get("/api/health", tags=["dashboard"])

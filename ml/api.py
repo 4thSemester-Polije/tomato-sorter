@@ -121,12 +121,8 @@ def _predict_defect(
 
 
 def _grade_uses_defect() -> bool:
-    """Bawaan: grade hanya dari kematangan. Atur TOMATO_GRADE_USES_DEFECT=1 agar kepala cacat ikut dipakai.
-
-    Alasan: pada 108 foto primer, kepala cacat (dilatih dari dataset Kaggle yang definisi "Reject"-nya
-    berbeda dari rubrik) menandai ~50% tomat normal sebagai reject, sehingga hampir semua jadi grade C.
-    """
-    return os.environ.get(GRADE_USES_DEFECT_ENV, "0") == "1"
+    """Grade memakai cacat saat dinilai; setel TOMATO_GRADE_USES_DEFECT=0 untuk menonaktifkannya."""
+    return os.environ.get(GRADE_USES_DEFECT_ENV, "1") == "1"
 
 
 def _public_result(result: dict[str, Any]) -> dict[str, Any]:
