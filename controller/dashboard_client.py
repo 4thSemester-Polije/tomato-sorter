@@ -54,9 +54,11 @@ class DashboardClient:
     def event(self, level: str, source: str, message: str) -> None:
         self._put("/api/ingest/events", {"level": level, "source": source, "message": message})
 
-    def status(self, state=None, firmware_id=None, message=None, serial_ok=None, camera_ok=None) -> None:
+    def status(self, state=None, firmware_id=None, message=None, serial_ok=None, camera_ok=None,
+               wifi_ok=None, mqtt_ok=None) -> None:
         self._put("/api/ingest/status", {"state": state, "firmware_id": firmware_id, "message": message,
-                                         "serial_ok": serial_ok, "camera_ok": camera_ok})
+                                         "serial_ok": serial_ok, "camera_ok": camera_ok,
+                                         "wifi_ok": wifi_ok, "mqtt_ok": mqtt_ok})
 
     def frame(self, jpeg: bytes) -> None:
         with self._frame_lock:

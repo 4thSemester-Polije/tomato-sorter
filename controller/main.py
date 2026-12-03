@@ -57,9 +57,25 @@ class PreviewSender(threading.Thread):
         self._stop_event.set()
 
 
+class SerialDrain(threading.Thread):
+    """Keep reading the UART mirror when MQTT is selected so the ESP32 serial buffer cannot fill."""
+
+    def __init__(self, link):
+        super().__init__(daemon=True)
+        self._link = link
+        self._stop_event = threading.Event()
+
+    def run(self):
+        while not self._stop_event.is_set():
+            self._link.read_message()
+
+    def stop(self):
+        self._stop_event.set()
+
+
 class Controller:
     def __init__(self, cfg, link, camera, predict_fn, client, background=None, camera_lock=None,
-                 image_predict_fn=None, sleep=time.sleep, clock=time.monotonic):
+                 image_predict_fn=None, mqtt_link=None, sleep=time.sleep, clock=time.monotonic):
         """predict_fn(fitur) -> (grade, confidence); image_predict_fn(jpeg) -> dict respons ml/api.py (diutamakan bila ada)."""
         self.cfg = cfg
         self.link = link
@@ -67,6 +83,13 @@ class Controller:
         self.predict_fn = predict_fn
         self.image_predict_fn = image_predict_fn
         self.client = client
+        self.mqtt_link = mqtt_link
+        self.transport = (cfg.get("communication") or {}).get("transport", "serial")
+        if self.transport == "mqtt" and self.mqtt_link is None:
+            raise ValueError("communication.transport=mqtt membutuhkan mqtt.enabled=true")
+        self.wifi_ok = None
+        self.device_mqtt_ok = None
+        self._last_connectivity = None
         self.background = background
         self.camera_lock = camera_lock or threading.Lock()
         self._sleep = sleep
@@ -85,7 +108,11 @@ class Controller:
         self.heartbeat()
 
     def heartbeat(self):
-        self.client.status(self.state, self.state_id, self.state_pesan, serial_ok=True, camera_ok=self.kamera_ok)
+        mqtt_ok = self.device_mqtt_ok
+        if self.mqtt_link is not None:
+            mqtt_ok = False if not self.mqtt_link.connected else mqtt_ok
+        self.client.status(self.state, self.state_id, self.state_pesan, serial_ok=True,
+                           camera_ok=self.kamera_ok, wifi_ok=self.wifi_ok, mqtt_ok=mqtt_ok)
 
     def set_camera_ok(self, ok):
         self.kamera_ok = bool(ok)
@@ -93,7 +120,18 @@ class Controller:
     # ---- satu langkah loop ----
     def step(self):
         """Baca satu pesan dari Arduino (bisa kosong saat timeout) dan tanggapi. Selalu mengirim heartbeat."""
-        msg = self.link.read_message()
+        if self.mqtt_link is not None:
+            status = self.mqtt_link.read_status()
+            if status is not None:
+                self.wifi_ok = status["wifi_ok"]
+                self.device_mqtt_ok = status["mqtt_ok"]
+                connectivity = (self.wifi_ok, self.device_mqtt_ok)
+                if connectivity != self._last_connectivity:
+                    wifi_label = "OK" if self.wifi_ok else "OFF"
+                    mqtt_label = "OK" if self.device_mqtt_ok else "OFF"
+                    print(f"[mqtt] Status ESP32: Wi-Fi {wifi_label}, MQTT {mqtt_label}")
+                    self._last_connectivity = connectivity
+        msg = self.mqtt_link.read_message() if self.transport == "mqtt" else self.link.read_message()
         if msg is None:
             self.heartbeat()
             return None
@@ -135,7 +173,15 @@ class Controller:
         grade, payload = result
 
         payload["image_path"] = self._save_photo(id_tomat, draw_debug(frame, mask, features))
-        self.link.send_grade(id_tomat, grade)
+        try:
+            if self.transport == "mqtt":
+                self.mqtt_link.send_grade(id_tomat, grade)
+            else:
+                self.link.send_grade(id_tomat, grade)
+        except (ConnectionError, OSError) as exc:
+            print(f"[#{id_tomat}] GRADE tidak terkirim: {exc}", file=sys.stderr)
+            self.client.event("ERROR", "controller", f"Tomat #{id_tomat}: GRADE gagal dikirim")
+            return
         payload.update(firmware_id=id_tomat, grade=grade, latency_ms=round((self._clock() - t0) * 1000, 1))
         self.client.tomato(payload)
         print(f"[#{id_tomat}] GRADE {grade} (merah {features['pct_red']:.0f}%, gelap {features['pct_dark']:.1f}%)")
@@ -188,6 +234,12 @@ def validate_config(cfg):
         raise SystemExit(
             f"capture.settle_after_detect_s harus angka >= 0, bukan {settle!r}. Periksa salah ketik di config.yaml."
         )
+    transport = (cfg.get("communication") or {}).get("transport", "serial")
+    if transport not in ("serial", "mqtt"):
+        raise SystemExit("communication.transport harus 'serial' atau 'mqtt'.")
+    mqtt_cfg = cfg.get("mqtt") or {}
+    if transport == "mqtt" and not mqtt_cfg.get("enabled"):
+        raise SystemExit("Aktifkan mqtt.enabled dan isi konfigurasi broker sebelum memilih transport mqtt.")
 
 
 def main():
@@ -197,6 +249,7 @@ def main():
     from controller.config import load_env
     from controller.dashboard_client import DashboardClient, check_dashboard
     from controller.ml_client import check_api, make_image_predictor
+    from controller.mqtt_link import MqttLink
     from controller.serial_link import SerialLink
     from ml.predict import predict
 
@@ -227,12 +280,22 @@ def main():
     cam_cfg, ser_cfg = cfg["camera"], cfg["serial"]
     camera = Camera(cam_cfg["index"], cam_cfg["width"], cam_cfg["height"], cam_cfg["flush_frames"])
     link = SerialLink(ser_cfg["port"], ser_cfg["baudrate"], ser_cfg["timeout_s"])
+    mqtt_cfg = cfg.get("mqtt") or {}
+    transport = (cfg.get("communication") or {}).get("transport", "serial")
+    mqtt_link = MqttLink(
+        mqtt_cfg,
+        receive_telemetry=transport == "mqtt",
+    ).start() if mqtt_cfg.get("enabled") else None
     time.sleep(2.0)  # banyak board reset saat port serial dibuka
 
     lock = threading.Lock()
-    ctl = Controller(cfg, link, camera, predict, client, background=background, camera_lock=lock, image_predict_fn=image_predict)
+    ctl = Controller(cfg, link, camera, predict, client, background=background, camera_lock=lock,
+                     image_predict_fn=image_predict, mqtt_link=mqtt_link)
     preview = PreviewSender(camera, lock, client, cfg["dashboard"]["stream_fps"], on_camera_ok=ctl.set_camera_ok)
     preview.start()
+    serial_drain = SerialDrain(link) if ctl.transport == "mqtt" else None
+    if serial_drain is not None:
+        serial_drain.start()
     client.event("INFO", "controller", "Controller mulai")
     print(f"Controller berjalan; mengirim ke {cfg['dashboard']['url']}. Tekan Ctrl+C untuk berhenti.")
     try:
@@ -241,10 +304,15 @@ def main():
         pass
     finally:
         preview.stop()
+        if serial_drain is not None:
+            serial_drain.stop()
+            serial_drain.join(timeout=2)
         client.status(serial_ok=False, camera_ok=False)
         client.event("INFO", "controller", "Controller berhenti")
         client.close()
         link.close()
+        if mqtt_link is not None:
+            mqtt_link.close()
         camera.release()
 
 

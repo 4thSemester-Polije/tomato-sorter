@@ -78,6 +78,7 @@ button:disabled { opacity: .5; cursor: default; }
 .pill { padding: 3px 12px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); font-size: .85rem; }
 .status .pill { border-color: rgba(255,255,255,.3); color: rgba(255,255,255,.75); }
 .status .pill.on { color: #5be0a5; border-color: #5be0a5; background: rgba(91,224,165,.12); }
+.status .pill.off { color: #ffb4ab; border-color: #ff7b72; background: rgba(255,123,114,.12); }
 
 /* ---------- Dashboard ---------- */
 .dashboard { width: min(100% - 48px, 1360px); margin: 0 auto; padding: 30px 0 48px; }

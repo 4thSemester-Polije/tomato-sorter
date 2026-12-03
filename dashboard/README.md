@@ -13,15 +13,15 @@ Dashboard web: status alat, kamera langsung, hasil grade, log, riwayat, uji webc
 
 ## Prinsip arsitektur
 
-Pada mode sortir, **controller** yang memegang webcam dan serial, lalu MENGIRIM semuanya ke dashboard lewat HTTP
+Pada mode sortir, **controller** yang memegang webcam dan UART (serta MQTT bila aktif), lalu mengirim data ke dashboard lewat HTTP
 (`controller/dashboard_client.py`). Mode **Uji tanpa serial** memakai webcam browser, lalu mengirim satu frame ke
 dashboard untuk vision dan kedua model; mode ini tidak membuka serial maupun menggerakkan hardware.
 
 ```
 webcam ─┐                     ┌─ POST /api/ingest/frame ───────► /stream (MJPEG) ─┐
 serial ─┼─► controller ───────┼─ POST /api/ingest/firmware|status|events ─► DB ───┼─► browser (React)
-ml/api ─┘   (python -m        └─ POST /api/ingest/tomatoes ────► DB + /ws ────────┘
-            controller.main)
+MQTT ───┤   (python -m        └─ POST /api/ingest/tomatoes ────► DB + /ws ────────┘
+ml/api ─┘      controller.main)
 
 webcam browser ─► POST /api/test/webcam ─► vision + ml/api (kematangan & cacat) ─► DB + /ws
 ```
@@ -72,7 +72,9 @@ Jika chat menampilkan error, periksa pesan yang lebih spesifik di dashboard dan 
 terkait API key atau izin project; 404 berarti model tidak tersedia; 429 berarti kuota atau batas permintaan tercapai.
 Jangan pernah membagikan API key saat meminta bantuan.
 
-Semua pengaturan lain ada di `config.yaml` bagian `dashboard` dan `ml`.
+Semua pengaturan lain ada di `config.yaml` bagian `dashboard`, `ml`, `communication`, dan `mqtt`.
+Untuk setup ESP32/HiveMQ, format topik, dan langkah tes hardware lengkap lihat
+[`docs/MQTT_ESP32.md`](../docs/MQTT_ESP32.md).
 
 ## API untuk model, controller, dan firmware (`/api/ingest/*`)
 
@@ -84,7 +86,7 @@ Butuh `X-API-Key` (atau loopback, lihat di atas). Skema lengkap: `/docs` atau `d
 | `POST /api/ingest/tomatoes` | model / controller | Hasil satu tomat. Menerima bentuk respons `POST /predict` di `ml/api.py` (`ripeness`, `defect`, `grade`, `architecture`; field lain diabaikan) ditambah `firmware_id`, `latency_ms`, `image_path` |
 | `POST /api/ingest/firmware` | firmware (lewat controller) | Pesan protokol v0.3 apa adanya: `{"type":"DONE","id":12,"grade":"B"}`, `ERR` butuh `code` |
 | `POST /api/ingest/events` | siapa pun | `{"level":"INFO\|WARN\|ERROR","source":"controller\|firmware\|api","message":"..."}` |
-| `POST /api/ingest/status` | controller | Heartbeat: `state`, `firmware_id`, `message`, `serial_ok`, `camera_ok` |
+| `POST /api/ingest/status` | controller | Heartbeat: `state`, `firmware_id`, `message`, `serial_ok`, `camera_ok`, `wifi_ok`, `mqtt_ok` |
 | `POST /api/ingest/frame` | controller | Body = JPEG mentah (maks `dashboard.max_frame_bytes`) |
 | `POST /api/test/webcam` | browser dashboard | Satu JPEG untuk pipeline vision + kedua model; menyimpan hasil tanpa `firmware_id` atau serial |
 

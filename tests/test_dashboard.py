@@ -119,6 +119,17 @@ def test_firmware_message_validation(client):
     fw(client, type="READY")
 
 
+def test_status_ingest_exposes_wifi_and_mqtt_state(client):
+    response = client.post(
+        "/api/ingest/status",
+        json={"serial_ok": True, "camera_ok": True, "wifi_ok": True, "mqtt_ok": False},
+        headers=KEY,
+    )
+    assert response.status_code == 200
+    state = client.get("/api/overview").json()["state"]
+    assert state["wifi_ok"] is True and state["mqtt_ok"] is False
+
+
 def test_same_firmware_id_after_reboot_matches_latest_row(client):
     a = post_tomato(client, firmware_id=1)
     fw(client, type="DONE", id=1, grade="A")

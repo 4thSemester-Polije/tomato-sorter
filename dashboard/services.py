@@ -25,6 +25,8 @@ class DeviceState:
     message: str | None = None
     serial_ok: bool = False
     camera_ok: bool = False
+    wifi_ok: bool | None = None
+    mqtt_ok: bool | None = None
     updated: float = 0.0  # 0 = belum pernah ada kabar dari controller
 
     def to_dict(self, stale_after_s: float, now: float | None = None) -> dict:
@@ -35,6 +37,8 @@ class DeviceState:
             "message": self.message,
             "serial_ok": self.serial_ok,
             "camera_ok": self.camera_ok,
+            "wifi_ok": self.wifi_ok,
+            "mqtt_ok": self.mqtt_ok,
             "updated": self.updated or None,
             "stale": self.updated == 0 or (now - self.updated) > stale_after_s,
         }
@@ -49,6 +53,10 @@ def apply_status(device: DeviceState, s: StatusIn) -> None:
         device.serial_ok = s.serial_ok
     if s.camera_ok is not None:
         device.camera_ok = s.camera_ok
+    if s.wifi_ok is not None:
+        device.wifi_ok = s.wifi_ok
+    if s.mqtt_ok is not None:
+        device.mqtt_ok = s.mqtt_ok
     device.updated = time.time()
 
 

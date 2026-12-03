@@ -179,6 +179,45 @@
         }
       }
     },
+    "/api/test/webcam": {
+      "post": {
+        "tags": [
+          "camera"
+        ],
+        "summary": "Nilai satu frame webcam tanpa serial atau hardware",
+        "operationId": "test_webcam_api_test_webcam_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_test_webcam_api_test_webcam_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -588,6 +627,20 @@
   },
   "components": {
     "schemas": {
+      "Body_test_webcam_api_test_webcam_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_test_webcam_api_test_webcam_post"
+      },
       "ChatIn": {
         "properties": {
           "session_id": {
@@ -724,6 +777,28 @@
             "type": "boolean",
             "title": "Camera Ok"
           },
+          "wifi_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wifi Ok"
+          },
+          "mqtt_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mqtt Ok"
+          },
           "updated": {
             "anyOf": [
               {
@@ -749,6 +824,8 @@
           "message",
           "serial_ok",
           "camera_ok",
+          "wifi_ok",
+          "mqtt_ok",
           "updated",
           "stale"
         ],
@@ -1062,6 +1139,28 @@
               }
             ],
             "title": "Camera Ok"
+          },
+          "wifi_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wifi Ok"
+          },
+          "mqtt_ok": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mqtt Ok"
           }
         },
         "type": "object",

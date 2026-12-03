@@ -4,9 +4,13 @@
 #include <LiquidCrystal_I2C.h>
 #include <ESP32Servo.h>
 #include <esp_arduino_version.h>   // wajib: dipakai oleh #if ESP_ARDUINO_VERSION_MAJOR
+#include <WiFi.h>
+#include <WiFiClientSecure.h>
+#include <PubSubClient.h>
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include "secrets.h"
 
 // ================= PIN =================
 #define SDA_PIN 21
@@ -79,6 +83,17 @@ Servo servoPusher;
 Servo servoSetengah;   // gate B
 Servo servoMatang;     // gate A
 
+WiFiClient mqttTcpClient;
+WiFiClientSecure mqttTlsClient;
+PubSubClient mqttClient;
+char mqttTopicTelemetry[128];
+char mqttTopicStatus[128];
+char mqttTopicCommand[128];
+bool mqttTlsReady = true;
+unsigned long wifiNextAttempt = 0;
+unsigned long mqttNextAttempt = 0;
+unsigned long mqttLastStatus = 0;
+
 // ================= STATUS SISTEM =================
 enum Status {
   CARI_BUAH,        // menunggu IR deteksi buah
@@ -141,6 +156,10 @@ void kirimDetect(unsigned long id);
 void kirimAck(unsigned long id);
 void kirimDone(unsigned long id, char g);
 void kirimErr(unsigned long id, const char* kode);
+void mqttUpdate();
+void mqttPublishStatus();
+void mqttPublishTelemetry(const char* message);
+void mqttCallback(char* topic, byte* payload, unsigned int length);
 bool selesaiBaris(char* out, size_t ukuran);
 bool bacaBaris(char* out, size_t ukuran);
 void tanganiBaris(const char* baris);
@@ -243,14 +262,98 @@ bool irBebas() {
 // ================= KELUARAN SERIAL =================
 // Semua log debug WAJIB diawali '#'. Selain itu hanya pesan protokol.
 void dbg(const char* teks) { Serial.print("# "); Serial.println(teks); }
-void kirimReady() { Serial.println("READY"); }
-void kirimDetect(unsigned long id) { Serial.print("DETECT,"); Serial.println(id); }
-void kirimAck(unsigned long id) { Serial.print("ACK,"); Serial.println(id); }
+void kirimReady() {
+  Serial.println("READY");
+  mqttPublishTelemetry("READY");
+}
+void kirimDetect(unsigned long id) {
+  char message[32];
+  snprintf(message, sizeof(message), "DETECT,%lu", id);
+  Serial.println(message);
+  mqttPublishTelemetry(message);
+}
+void kirimAck(unsigned long id) {
+  char message[32];
+  snprintf(message, sizeof(message), "ACK,%lu", id);
+  Serial.println(message);
+  mqttPublishTelemetry(message);
+}
 void kirimDone(unsigned long id, char g) {
-  Serial.print("DONE,"); Serial.print(id); Serial.print(','); Serial.println(g);
+  char message[32];
+  snprintf(message, sizeof(message), "DONE,%lu,%c", id, g);
+  Serial.println(message);
+  mqttPublishTelemetry(message);
 }
 void kirimErr(unsigned long id, const char* kode) {
-  Serial.print("ERR,"); Serial.print(id); Serial.print(','); Serial.println(kode);
+  char message[48];
+  snprintf(message, sizeof(message), "ERR,%lu,%s", id, kode);
+  Serial.println(message);
+  mqttPublishTelemetry(message);
+}
+
+// ================= WIFI + MQTT =================
+void mqttPublishTelemetry(const char* message) {
+  if (mqttClient.connected()) mqttClient.publish(mqttTopicTelemetry, message, false);
+}
+
+void mqttPublishStatus() {
+  if (!mqttClient.connected()) return;
+  char payload[64];
+  snprintf(payload, sizeof(payload), "{\"wifi_ok\":%s,\"mqtt_ok\":true}",
+           WiFi.status() == WL_CONNECTED ? "true" : "false");
+  mqttClient.publish(mqttTopicStatus, payload, true);
+  mqttLastStatus = millis();
+}
+
+void mqttCallback(char* topic, byte* payload, unsigned int length) {
+  if (strcmp(topic, mqttTopicCommand) != 0 || length == 0 || length >= sizeof(rxBuf)) return;
+  char command[sizeof(rxBuf)];
+  memcpy(command, payload, length);
+  command[length] = 0;
+  unsigned long id;
+  char grade, extra;
+  if (sscanf(command, "GRADE,%lu,%c%c", &id, &grade, &extra) != 2 ||
+      (toupper(grade) < 'A' || toupper(grade) > 'C')) return;
+  tanganiBaris(command);
+}
+
+void mqttUpdate() {
+  unsigned long now = millis();
+  if (WiFi.status() != WL_CONNECTED) {
+    if (mqttClient.connected()) mqttClient.disconnect();
+    if (now - wifiNextAttempt >= 15000 || wifiNextAttempt == 0) {
+      wifiNextAttempt = now;
+      WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    }
+    return;
+  }
+
+  if (!mqttClient.connected()) {
+    if (!mqttTlsReady || now - mqttNextAttempt < 5000) return;
+    mqttNextAttempt = now;
+    char clientId[40];
+    snprintf(clientId, sizeof(clientId), "tomato-sorter-%llX",
+             (unsigned long long)ESP.getEfuseMac());
+    const char* will = "{\"wifi_ok\":false,\"mqtt_ok\":false}";
+    bool connected;
+    if (MQTT_USERNAME[0] != 0) {
+      connected = mqttClient.connect(clientId, MQTT_USERNAME, MQTT_PASSWORD,
+                                     mqttTopicStatus, 1, true, will);
+    } else {
+      connected = mqttClient.connect(clientId, mqttTopicStatus, 1, true, will);
+    }
+    if (connected) {
+      mqttClient.subscribe(mqttTopicCommand, 1);
+      mqttPublishStatus();
+      if (status == CARI_BUAH) mqttPublishTelemetry("READY");
+      dbg("MQTT broker terhubung");
+    } else {
+      dbg("MQTT gagal terhubung; akan mencoba lagi");
+    }
+  } else {
+    mqttClient.loop();
+    if (now - mqttLastStatus >= 5000) mqttPublishStatus();
+  }
 }
 
 // ================= MASUKAN SERIAL (non-blocking, tanpa String) =================
@@ -307,6 +410,29 @@ void tanganiBaris(const char* baris) {
 // ================= SETUP =================
 void setup() {
   Serial.begin(115200);
+
+  snprintf(mqttTopicTelemetry, sizeof(mqttTopicTelemetry), "%s/telemetry", MQTT_TOPIC_PREFIX);
+  snprintf(mqttTopicStatus, sizeof(mqttTopicStatus), "%s/status", MQTT_TOPIC_PREFIX);
+  snprintf(mqttTopicCommand, sizeof(mqttTopicCommand), "%s/command", MQTT_TOPIC_PREFIX);
+  mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+  mqttClient.setCallback(mqttCallback);
+  mqttClient.setKeepAlive(30);
+  mqttClient.setSocketTimeout(2);
+  if (MQTT_TLS) {
+    mqttClient.setClient(mqttTlsClient);
+    if (MQTT_ROOT_CA[0] == 0) {
+      mqttTlsReady = false;
+      dbg("MQTT TLS perlu sertifikat CA pada secrets.h");
+    } else {
+      mqttTlsClient.setCACert(MQTT_ROOT_CA);
+    }
+  } else {
+    mqttClient.setClient(mqttTcpClient);
+  }
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  wifiNextAttempt = millis();
 
   pinMode(IR_PIN, INPUT_PULLUP);
   pinMode(L298N_IN1, OUTPUT);
@@ -377,6 +503,7 @@ void setup() {
 
 // ================= LOOP (STATE MACHINE) =================
 void loop() {
+  mqttUpdate();
   motorUpdate();
   buzzerUpdate();
 #if MODE_TEST_SERVO

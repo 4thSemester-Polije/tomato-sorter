@@ -6,6 +6,7 @@ venv/
 .pytest_cache/
 .env
 config.local.yaml
+firmware/tomato_sorter/secrets.h
 
 # Editor
 .vscode/

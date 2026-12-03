@@ -9,7 +9,7 @@ Proyek terintegrasi untuk tiga mata kuliah: Workshop Sistem Tertanam, Pengolahan
 1. Sensor IR mendeteksi tomat, konveyor berhenti, firmware mengirim `DETECT,<id>`.
 2. Webcam mengambil gambar, modul `vision` mengekstrak fitur.
 3. Model (`ml`) menentukan grade A/B/C berdasarkan rubrik (`docs/RUBRIK.md`).
-4. `controller` (PC) mengirim `GRADE,<id>,<A|B|C>` ke Arduino/ESP32 lewat USB serial (`docs/PROTOCOL.md`).
+4. `controller` (PC) mengirim `GRADE,<id>,<A|B|C>` ke Arduino/ESP32 lewat USB serial atau MQTT HiveMQ (`docs/PROTOCOL.md`, [setup MQTT](docs/MQTT_ESP32.md)).
 5. Firmware: pusher mendorong tomat, konveyor berjalan, gate sesuai grade dibuka, lalu melapor `DONE`. Alur rinci: `docs/ALUR_ALAT.md`.
 
 ## Struktur repositori
@@ -27,6 +27,9 @@ Proyek terintegrasi untuk tiga mata kuliah: Workshop Sistem Tertanam, Pengolahan
 | `tests/` | Pengujian otomatis (pytest) |
 | `tools/` | Skrip bantu: `capture_dataset` (foto dataset), `extract_features_batch` (foto ke fitur), `send_grade` (uji protokol) |
 | `config.yaml` | Semua parameter (port, kamera, ambang, waktu). Jangan menulis angka di kode |
+
+Firmware ESP32 mendukung UART lama dan MQTT HiveMQ. Setup Wi-Fi, topik, pilihan transport,
+dan urutan pengujian hardware: [docs/MQTT_ESP32.md](docs/MQTT_ESP32.md).
 
 ## Mulai cepat (PC)
 

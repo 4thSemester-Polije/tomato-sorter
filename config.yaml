@@ -8,6 +8,20 @@ serial:
   baudrate: 115200
   timeout_s: 1.0
 
+communication:
+  transport: serial        # serial = protokol UART lama; mqtt = DETECT/GRADE lewat broker
+
+mqtt:
+  enabled: false           # aktifkan untuk menerima status ESP32/transport MQTT
+  host: mqtt-dashboard.com
+  port: 1883                # HiveMQ Public Broker MQTT/TCP; WebSocket demo memakai port 8884
+  username: ""
+  password: ""
+  tls: false                # aktifkan untuk broker TLS (mis. HiveMQ Cloud, biasanya port 8883)
+  topic_prefix: tomato-sorter/ujian-esp32-7f3a
+  client_id: tomato-sorter-controller
+  keepalive_s: 30
+
 camera:
   index: 0
   width: 640

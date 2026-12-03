@@ -1,6 +1,7 @@
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -10,6 +11,7 @@ from controller.config import load_config
 from controller.dashboard_client import DashboardClient
 from controller.main import Controller, validate_config
 from controller.ml_client import build_multipart, make_image_predictor
+from controller.mqtt_link import decode_message
 from controller.serial_link import SerialLink
 from tests.mock_serial import MockSerial
 
@@ -43,8 +45,8 @@ class FakeClient:
     def tomato(self, p): self.sent.append(("tomato", p))
     def firmware(self, m): self.sent.append(("firmware", dict(m)))
     def event(self, level, source, message): self.sent.append(("event", level, source, message))
-    def status(self, state=None, firmware_id=None, message=None, serial_ok=None, camera_ok=None):
-        self.sent.append(("status", state, firmware_id, message))
+    def status(self, state=None, firmware_id=None, message=None, serial_ok=None, camera_ok=None, wifi_ok=None, mqtt_ok=None):
+        self.sent.append(("status", state, firmware_id, message, wifi_ok, mqtt_ok))
     def frame(self, jpeg): self.sent.append(("frame", len(jpeg)))
 
     def of(self, kind): return [s for s in self.sent if s[0] == kind]
@@ -74,7 +76,7 @@ def test_full_cycle_sends_grade_and_forwards_everything(tmp_path):
     (_, t), = client.of("tomato")
     assert (t["firmware_id"], t["grade"]) == (7, "A") and t["latency_ms"] >= 0
     assert t["image_path"] and list((tmp_path / "debug").glob("T007_*.jpg"))
-    assert ("status", "GRADING", 7, None) in client.of("status")
+    assert ("status", "GRADING", 7, None, None, None) in client.of("status")
 
 
 def test_tomato_posted_after_grade_sent_and_before_ack(tmp_path):
@@ -143,11 +145,108 @@ def test_idle_step_sends_heartbeat(tmp_path):
     assert client.of("status")[-1][1] == "READY" and client.of("firmware") == []
 
 
+def test_mqtt_transport_routes_detect_and_grade_without_writing_uart(tmp_path):
+    class FakeMqtt:
+        connected = True
+
+        def __init__(self):
+            self.messages = [{"type": "DETECT", "id": 8}, {"type": "ACK", "id": 8}]
+            self.statuses = [{"wifi_ok": True, "mqtt_ok": True}]
+            self.grades = []
+
+        def read_message(self):
+            return self.messages.pop(0) if self.messages else None
+
+        def read_status(self):
+            return self.statuses.pop(0) if self.statuses else None
+
+        def send_grade(self, tomato_id, grade):
+            self.grades.append((tomato_id, grade))
+
+    ctl, serial, client = make(tmp_path, [])
+    ctl.transport = "mqtt"
+    ctl.mqtt_link = FakeMqtt()
+    ctl.step()
+    ctl.step()
+    assert ctl.mqtt_link.grades == [(8, "A")]
+    assert serial.written == []
+    assert client.of("status")[-1][-2:] == (True, True)
+
+
+def test_mqtt_payload_decoder_accepts_protocol_and_validates_status():
+    prefix = "tomato-sorter/test"
+    assert decode_message(f"{prefix}/telemetry", b"DETECT,12", prefix) == (
+        "message", {"type": "DETECT", "id": 12}
+    )
+    assert decode_message(f"{prefix}/status", b'{"wifi_ok":true,"mqtt_ok":true}', prefix) == (
+        "status", {"wifi_ok": True, "mqtt_ok": True}
+    )
+    with pytest.raises(ValueError):
+        decode_message(f"{prefix}/status", b'{"wifi_ok":"yes"}', prefix)
+
+
+def test_mqtt_link_subscribes_routes_messages_and_publishes_grade():
+    from controller.mqtt_link import MqttLink
+
+    class FakeClient:
+        def __init__(self):
+            self.subscriptions = None
+            self.publications = []
+
+        def subscribe(self, topics):
+            self.subscriptions = topics
+
+        def publish(self, *args, **kwargs):
+            self.publications.append((args, kwargs))
+            return SimpleNamespace(rc=0)
+
+    cfg = {"topic_prefix": "tomato-sorter/test", "host": "broker", "port": 1883}
+    client = FakeClient()
+    link = MqttLink(cfg, client=client)
+    link._on_connect(client, None, None, SimpleNamespace(value=0))
+    assert link.connected
+    assert client.subscriptions == [
+        ("tomato-sorter/test/telemetry", 1),
+        ("tomato-sorter/test/status", 1),
+    ]
+    link._on_message(
+        client, None, SimpleNamespace(topic="tomato-sorter/test/telemetry", payload=b"DETECT,3")
+    )
+    link._on_message(
+        client, None, SimpleNamespace(
+            topic="tomato-sorter/test/status", payload=b'{"wifi_ok":true,"mqtt_ok":true}'
+        )
+    )
+    assert link.read_message() == {"type": "DETECT", "id": 3}
+    assert link.read_status() == {"wifi_ok": True, "mqtt_ok": True}
+    link.send_grade(3, "B")
+    assert client.publications[0][0][0:2] == ("tomato-sorter/test/command", "GRADE,3,B")
+    link._on_disconnect(client, None, None, SimpleNamespace(value=128))
+    assert not link.connected
+
+
+def test_mqtt_link_constructs_with_installed_paho_client():
+    from controller.mqtt_link import MqttLink
+
+    link = MqttLink({"topic_prefix": "tomato-sorter/test", "host": "broker", "port": 1883})
+    assert link.connected is False
+
+
 def test_validate_config_requires_settle_time():
     cfg = load_config()
     cfg["capture"]["settle_after_detect_s"] = None
     with pytest.raises(SystemExit):
         validate_config(cfg)
+
+
+def test_validate_config_requires_enabled_mqtt_for_mqtt_transport():
+    cfg = load_config()
+    cfg["communication"]["transport"] = "mqtt"
+    cfg["mqtt"]["enabled"] = False
+    with pytest.raises(SystemExit, match="mqtt.enabled"):
+        validate_config(cfg)
+    cfg["mqtt"]["enabled"] = True
+    validate_config(cfg)
 
 
 # ---------- klien HTTP nyata melawan server tiruan ----------

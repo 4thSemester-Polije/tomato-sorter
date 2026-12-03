@@ -2,6 +2,9 @@ import { STATE_LABEL } from "../format.js";
 
 export default function StatusBar({ live }) {
   const { connected, state } = live;
+  const connectionLabel = (value) => state?.stale || value == null ? "-" : value ? "OK" : "OFF";
+  const connectionClass = (value) =>
+    state?.stale || value == null ? "pill" : value ? "pill on" : "pill off";
   let tone = "ok";
   let title = "Menunggu data";
   let sub = "";
@@ -50,11 +53,17 @@ export default function StatusBar({ live }) {
         </div>
       </div>
       <ul className="pills">
-        <li className={state?.serial_ok && !state?.stale ? "pill on" : "pill"}>
-          Serial {state?.serial_ok && !state?.stale ? "OK" : "-"}
+        <li className={connectionClass(state?.serial_ok)}>
+          Serial {connectionLabel(state?.serial_ok)}
         </li>
-        <li className={state?.camera_ok && !state?.stale ? "pill on" : "pill"}>
-          Kamera {state?.camera_ok && !state?.stale ? "OK" : "-"}
+        <li className={connectionClass(state?.wifi_ok)}>
+          Wi-Fi {connectionLabel(state?.wifi_ok)}
+        </li>
+        <li className={connectionClass(state?.mqtt_ok)}>
+          MQTT {connectionLabel(state?.mqtt_ok)}
+        </li>
+        <li className={connectionClass(state?.camera_ok)}>
+          Kamera {connectionLabel(state?.camera_ok)}
         </li>
       </ul>
     </header>

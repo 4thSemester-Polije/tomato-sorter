@@ -74,6 +74,8 @@ class StatusIn(BaseModel):
     message: str | None = Field(None, max_length=200)
     serial_ok: bool | None = None
     camera_ok: bool | None = None
+    wifi_ok: bool | None = None
+    mqtt_ok: bool | None = None
 
 
 class ChatIn(BaseModel):
@@ -126,6 +128,8 @@ class DeviceStateOut(BaseModel):
     message: str | None
     serial_ok: bool
     camera_ok: bool
+    wifi_ok: bool | None
+    mqtt_ok: bool | None
     updated: float | None = Field(description="Epoch detik pesan terakhir dari controller; null bila belum pernah")
     stale: bool = Field(description="True bila controller tidak memberi kabar lebih lama dari dashboard.stale_after_s")
 
